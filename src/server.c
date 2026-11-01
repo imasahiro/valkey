@@ -32,6 +32,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "server.h"
+#define VKPH_WITH_VALKEY 1
+#include "valkey_command_ph.h"
 #include "hotkeys.h"
 #include "ordered_index.h"
 #include "connection.h"
@@ -3593,12 +3595,21 @@ int populateCommandStructure(struct serverCommand *c) {
 
 extern struct serverCommand serverCommandTable[];
 
+/* Perfect hash for built-in top-level commands. Dynamic names and commands
+ * that were renamed fall back to server.commands. */
+static vkph_table builtinCommandLookup;
+
+void invalidateBuiltinCommandLookup(sds name) {
+    (void)vkph_invalidate(&builtinCommandLookup, name, sdslen(name));
+}
+
 /* Populates the Command Table dict from the static table in commands.c
  * which is auto generated from the json files in the commands folder. */
 void populateCommandTable(void) {
     int j;
     struct serverCommand *c;
 
+    vkph_init(&builtinCommandLookup);
     for (j = 0;; j++) {
         c = serverCommandTable + j;
         if (c->declared_name == NULL) break;
@@ -3614,7 +3625,13 @@ void populateCommandTable(void) {
          * by rename-command statements in valkey.conf. */
         retval2 = hashtableAdd(server.orig_commands, c);
         serverAssert(retval1 && retval2);
+
+        serverAssert((unsigned)j < VKPH_BUILTIN_COUNT);
+        int ph_bound = vkph_bind_builtin_checked(&builtinCommandLookup, (size_t)j, c->declared_name,
+                                                 strlen(c->declared_name), c);
+        serverAssert(ph_bound);
     }
+    serverAssert((unsigned)j == VKPH_BUILTIN_COUNT);
 }
 
 void resetCommandTableStats(hashtable *commands) {
@@ -3704,7 +3721,13 @@ struct serverCommand *lookupSubcommand(struct serverCommand *container, sds sub_
  */
 struct serverCommand *lookupCommandLogic(hashtable *commands, robj **argv, int argc, int strict) {
     void *entry = NULL;
-    bool found_command = hashtableFind(commands, objectGetVal(argv[0]), &entry);
+    if (commands == server.commands) {
+        entry = vkph_find_robj(&builtinCommandLookup, argv[0]);
+    }
+    bool found_command = entry != NULL;
+    if (!found_command) {
+        found_command = hashtableFind(commands, objectGetVal(argv[0]), &entry);
+    }
     struct serverCommand *base_cmd = entry;
     bool has_subcommands = found_command && base_cmd->subcommands_ht;
     if (argc == 1 || !has_subcommands) {
