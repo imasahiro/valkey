@@ -13,9 +13,9 @@
  * Key set and tables are generated from src/commands.def at BUILD time.
  * Do not edit this generated header directly.
  *
- * Each caller owns a vkph_table of mutable void* values. This header never
- * allocates, owns, or frees the values. Mutations must be synchronized with
- * concurrent lookups by the application (Valkey command namespace lifecycle).
+ * Each caller owns a vkph_table containing lookup metadata and mutable void*
+ * values. This header never allocates, owns, or frees the values. Mutations
+ * must be synchronized with concurrent lookups by the application.
  *
  * Typical use:
  *    vkph_table ph;
@@ -62,11 +62,29 @@ extern "C" {
 #define VKPH_THREE_COUNT 6u
 #define VKPH_SHORT_SLOTS 256u
 #define VKPH_WIDE_SLOTS 128u
+#define VKPH_SHORT_BUCKETS 128u
+#define VKPH_WIDE_BUCKETS 64u
 
+typedef struct vkph_runtime_short_slot {
+    uint64_t key;
+    void *value;
+} vkph_runtime_short_slot;
+
+typedef struct vkph_runtime_wide_slot {
+    uint64_t lo;
+    uint64_t hi;
+    void *value;
+} vkph_runtime_wide_slot;
+
+/* Keep pilots, keys, and values under one base address. Valkey aligns
+ * this object to 128 bytes, which also preserves 64-byte alignment. */
 typedef struct vkph_table {
+    uint8_t short_pilots[VKPH_SHORT_BUCKETS];
+    uint8_t wide_pilots[VKPH_WIDE_BUCKETS];
     void *three_values[VKPH_THREE_COUNT];
-    void *short_values[VKPH_SHORT_SLOTS];
-    void *wide_values[VKPH_WIDE_SLOTS];
+    unsigned char slot_align_pad[128u - ((VKPH_SHORT_BUCKETS + VKPH_WIDE_BUCKETS + VKPH_THREE_COUNT * sizeof(void *)) & 127u)];
+    vkph_runtime_short_slot short_slots[VKPH_SHORT_SLOTS];
+    vkph_runtime_wide_slot wide_slots[VKPH_WIDE_SLOTS];
 } vkph_table;
 
 #if defined(VKPH_SHARED_TABLES)
@@ -498,7 +516,19 @@ static inline int vkph_slot(const void *key, size_t len) {
 
 /* Clear all bindings. Does not release any user objects. */
 static inline void vkph_init(vkph_table *table) {
-    if (table) memset(table, 0, sizeof(*table));
+    unsigned i;
+    if (!table) return;
+    memset(table, 0, sizeof(*table));
+    memcpy(table->short_pilots, vkph_priv_s.pilots,
+           sizeof(table->short_pilots));
+    memcpy(table->wide_pilots, vkph_priv_w.pilots,
+           sizeof(table->wide_pilots));
+    for (i = 0; i != VKPH_SHORT_SLOTS; ++i)
+        table->short_slots[i].key = vkph_priv_s.lo[i];
+    for (i = 0; i != VKPH_WIDE_SLOTS; ++i) {
+        table->wide_slots[i].lo = vkph_priv_w.slots[i].lo;
+        table->wide_slots[i].hi = vkph_priv_w.slots[i].hi;
+    }
 }
 
 /* Bind/replace a value only for a precomputed builtin name. Returns 1 if the
@@ -513,9 +543,9 @@ static inline int vkph_bind(vkph_table *table, const void *key, size_t len, void
     if (u < VKPH_THREE_COUNT)
         table->three_values[u] = value;
     else if (u < VKPH_THREE_COUNT + VKPH_SHORT_SLOTS)
-        table->short_values[u - VKPH_THREE_COUNT] = value;
+        table->short_slots[u - VKPH_THREE_COUNT].value = value;
     else
-        table->wide_values[u - VKPH_THREE_COUNT - VKPH_SHORT_SLOTS] = value;
+        table->wide_slots[u - VKPH_THREE_COUNT - VKPH_SHORT_SLOTS].value = value;
     return 1;
 }
 
@@ -538,16 +568,16 @@ static inline void *vkph_find(const vkph_table *table, const void *key, size_t l
         uint64_t x = vkph_priv_ascii_fold64(vkph_priv_load_short(p, len)) |
                      ((uint64_t)len << 56);
         uint64_t h = x * VKPH_PRIV_S_K0;
-        unsigned slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) + vkph_priv_s.pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) & (VKPH_SHORT_SLOTS - 1u));
-        return vkph_priv_s.lo[slot] == x ? table->short_values[slot] : NULL;
+        unsigned slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) + table->short_pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) & (VKPH_SHORT_SLOTS - 1u));
+        return table->short_slots[slot].key == x ? table->short_slots[slot].value : NULL;
     }
     if (len >= 8u && len <= 15u) {
         uint64_t lo, hi, h;
         unsigned slot;
         vkph_priv_load_wide(p, len, &lo, &hi);
         h = (lo * VKPH_PRIV_W_K0) ^ (hi * VKPH_PRIV_W_K1);
-        slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) + vkph_priv_w.pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) & (VKPH_WIDE_SLOTS - 1u));
-        return (vkph_priv_w.slots[slot].lo == lo && vkph_priv_w.slots[slot].hi == hi) ? table->wide_values[slot] : NULL;
+        slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) + table->wide_pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) & (VKPH_WIDE_SLOTS - 1u));
+        return (table->wide_slots[slot].lo == lo && table->wide_slots[slot].hi == hi) ? table->wide_slots[slot].value : NULL;
     }
     return NULL;
 }
@@ -581,9 +611,9 @@ static inline int vkph_bind_builtin_checked(vkph_table *table,
     if (u < VKPH_THREE_COUNT)
         table->three_values[u] = value;
     else if (u < VKPH_THREE_COUNT + VKPH_SHORT_SLOTS)
-        table->short_values[u - VKPH_THREE_COUNT] = value;
+        table->short_slots[u - VKPH_THREE_COUNT].value = value;
     else
-        table->wide_values[u - VKPH_THREE_COUNT - VKPH_SHORT_SLOTS] = value;
+        table->wide_slots[u - VKPH_THREE_COUNT - VKPH_SHORT_SLOTS].value = value;
     return 1;
 }
 
@@ -656,9 +686,11 @@ static inline void *vkph_priv_find_sds_bytes(const vkph_table *table,
         x = vkph_priv_ascii_fold64(x) | ((uint64_t)len << 56);
         h = x * VKPH_PRIV_S_K0;
         slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) +
-                           vkph_priv_s.pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) &
+                           table->short_pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) &
                           (VKPH_SHORT_SLOTS - 1u));
-        return vkph_priv_s.lo[slot] == x ? table->short_values[slot] : NULL;
+        return table->short_slots[slot].key == x
+                   ? table->short_slots[slot].value
+                   : NULL;
     }
     if (len >= 8u && len <= 15u) {
         uint64_t first, tail, lo, hi, h;
@@ -672,11 +704,11 @@ static inline void *vkph_priv_find_sds_bytes(const vkph_table *table,
              ((uint64_t)len << 56);
         h = (lo * VKPH_PRIV_W_K0) ^ (hi * VKPH_PRIV_W_K1);
         slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) +
-                           vkph_priv_w.pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) &
+                           table->wide_pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) &
                           (VKPH_WIDE_SLOTS - 1u));
-        return (vkph_priv_w.slots[slot].lo == lo &&
-                vkph_priv_w.slots[slot].hi == hi)
-                   ? table->wide_values[slot]
+        return (table->wide_slots[slot].lo == lo &&
+                table->wide_slots[slot].hi == hi)
+                   ? table->wide_slots[slot].value
                    : NULL;
     }
     return NULL;

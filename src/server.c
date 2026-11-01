@@ -3597,7 +3597,7 @@ extern struct serverCommand serverCommandTable[];
 
 /* Perfect hash for built-in top-level commands. Dynamic names and commands
  * that were renamed fall back to server.commands. */
-static vkph_table builtinCommandLookup;
+static _Alignas(128) vkph_table builtinCommandLookup;
 
 void invalidateBuiltinCommandLookup(sds name) {
     (void)vkph_invalidate(&builtinCommandLookup, name, sdslen(name));
