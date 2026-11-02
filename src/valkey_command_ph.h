@@ -98,15 +98,14 @@ static inline void vkph_load_key(const unsigned char *p, size_t len, uint64_t *l
         *lo = vkph_ascii_fold64(first);
         *hi = (uint64_t)len << 56;
         return;
-    } else {
-#if VKPH_LITTLE_ENDIAN_LOADS
-        memcpy(&first, p, sizeof(first));
-#else
-        size_t i;
-        first = 0;
-        for (i = 0; i != 8u; ++i) first |= (uint64_t)p[i] << (8u * (unsigned)i);
-#endif
     }
+#if VKPH_LITTLE_ENDIAN_LOADS
+    memcpy(&first, p, sizeof(first));
+#else
+    size_t i;
+    first = 0;
+    for (i = 0; i != 8u; ++i) first |= (uint64_t)p[i] << (8u * (unsigned)i);
+#endif
     *lo = vkph_ascii_fold64(first);
     *hi = (uint64_t)len << 56;
     if (len > 8u) {
