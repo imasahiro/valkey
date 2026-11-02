@@ -109,17 +109,10 @@ def c_u64(x: int) -> str:
 
 
 def emit_array(lines: list[str], type_: str, name: str, vals: list[str], n_per_line: int = 4):
-    lines.extend([
-        '#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)',
-        f'extern const {type_} {name}[{len(vals)}];',
-        '#endif',
-        f'VKPH_PRIV_RO_DEF {type_} {name}[{len(vals)}]',
-        '#if VKPH_PRIV_EMIT_TABLES',
-        '= {',
-    ])
+    lines.append(f'static const {type_} {name}[{len(vals)}] = {{')
     for i in range(0, len(vals), n_per_line):
         lines.append('    ' + ', '.join(vals[i:i+n_per_line]) + ',')
-    lines.extend(['}', '#endif', ';', ''])
+    lines.extend(['};', ''])
 
 
 def emit_hash_tables(lines: list[str], short_pilots: list[int], short_keys: list[str],
@@ -127,28 +120,22 @@ def emit_hash_tables(lines: list[str], short_pilots: list[int], short_keys: list
     lines.extend([
         '/* Group each hash family under one base address. Wide keys use AoS',
         ' * so a successful lo comparison reads hi from the same slot. */',
-        'typedef struct vkph_priv_short_tables {',
+        'typedef struct vkph_short_tables {',
         f'    uint8_t pilots[{len(short_pilots)}];',
         f'    uint64_t lo[{len(short_keys)}];',
-        '} vkph_priv_short_tables;',
+        '} vkph_short_tables;',
         '',
-        'typedef struct vkph_priv_wide_slot {',
+        'typedef struct vkph_wide_slot {',
         '    uint64_t lo;',
         '    uint64_t hi;',
-        '} vkph_priv_wide_slot;',
+        '} vkph_wide_slot;',
         '',
-        'typedef struct vkph_priv_wide_tables {',
+        'typedef struct vkph_wide_tables {',
         f'    uint8_t pilots[{len(wide_pilots)}];',
-        f'    vkph_priv_wide_slot slots[{len(wide_keys)}];',
-        '} vkph_priv_wide_tables;',
+        f'    vkph_wide_slot slots[{len(wide_keys)}];',
+        '} vkph_wide_tables;',
         '',
-        '#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)',
-        'extern const vkph_priv_short_tables vkph_priv_s;',
-        'extern const vkph_priv_wide_tables vkph_priv_w;',
-        '#endif',
-        'VKPH_PRIV_RO_DEF vkph_priv_short_tables vkph_priv_s',
-        '#if VKPH_PRIV_EMIT_TABLES',
-        '= {',
+        'static const vkph_short_tables vkph_short_data = {',
         '    {',
     ])
     for i in range(0, len(short_pilots), 16):
@@ -161,13 +148,9 @@ def emit_hash_tables(lines: list[str], short_pilots: list[int], short_keys: list
         lines.append('        ' + ', '.join(short_keys[i:i + 4]) + ',')
     lines.extend([
         '    },',
-        '}',
-        '#endif',
-        ';',
+        '};',
         '',
-        'VKPH_PRIV_RO_DEF vkph_priv_wide_tables vkph_priv_w',
-        '#if VKPH_PRIV_EMIT_TABLES',
-        '= {',
+        'static const vkph_wide_tables vkph_wide_data = {',
         '    {',
     ])
     for i in range(0, len(wide_pilots), 16):
@@ -180,9 +163,7 @@ def emit_hash_tables(lines: list[str], short_pilots: list[int], short_keys: list
         lines.append(f'        {{ {lo}, {hi} }},')
     lines.extend([
         '    },',
-        '}',
-        '#endif',
-        ';',
+        '};',
         '',
     ])
 
@@ -223,7 +204,7 @@ def generate(names: list[str], short_slots: int, wide_slots: int,
         f' * Ordered top-level command-name SHA256: {digest}',
         ' */',
         f'#define VKPH_BUILTIN_COUNT {len(names)}u',
-        f'#define VKPH_THREE_COUNT {len(three)}u',
+        f'#define VKPH_THREE_BYTE_COUNT {len(three)}u',
         f'#define VKPH_SHORT_SLOTS {short_slots}u',
         f'#define VKPH_WIDE_SLOTS {wide_slots}u',
         f'#define VKPH_SHORT_BUCKETS {short_buckets}u',
@@ -245,46 +226,33 @@ def generate(names: list[str], short_slots: int, wide_slots: int,
         'typedef struct vkph_table {',
         '    uint8_t short_pilots[VKPH_SHORT_BUCKETS];',
         '    uint8_t wide_pilots[VKPH_WIDE_BUCKETS];',
-        '    void *three_values[VKPH_THREE_COUNT];',
-        '    unsigned char slot_align_pad[128u - ((VKPH_SHORT_BUCKETS + VKPH_WIDE_BUCKETS + VKPH_THREE_COUNT * sizeof(void *)) & 127u)];',
+        '    void *three_byte_values[VKPH_THREE_BYTE_COUNT];',
+        '    unsigned char slot_align_pad[128u - ((VKPH_SHORT_BUCKETS + VKPH_WIDE_BUCKETS + VKPH_THREE_BYTE_COUNT * sizeof(void *)) & 127u)];',
         '    vkph_runtime_short_slot short_slots[VKPH_SHORT_SLOTS];',
         '    vkph_runtime_wide_slot wide_slots[VKPH_WIDE_SLOTS];',
         '} vkph_table;',
         '',
-        '#if defined(VKPH_SHARED_TABLES)',
-        '#  if defined(VKPH_IMPLEMENTATION)',
-        '#    define VKPH_PRIV_RO_DEF const',
-        '#    define VKPH_PRIV_EMIT_TABLES 1',
-        '#  else',
-        '#    define VKPH_PRIV_RO_DEF extern const',
-        '#    define VKPH_PRIV_EMIT_TABLES 0',
-        '#  endif',
-        '#else',
-        '#  define VKPH_PRIV_RO_DEF static const',
-        '#  define VKPH_PRIV_EMIT_TABLES 1',
-        '#endif',
-        '',
-        f'#define VKPH_PRIV_S_K0 {c_u64(sk0)}',
-        f'#define VKPH_PRIV_W_K0 {c_u64(wk0)}',
-        f'#define VKPH_PRIV_W_K1 {c_u64(wk1)}',
-        f'#define VKPH_PRIV_S_BUCKET_SHIFT {64 - (short_buckets.bit_length()-1)}u',
-        f'#define VKPH_PRIV_S_BASE_SHIFT {64 - (short_buckets.bit_length()-1) - (short_slots.bit_length()-1)}u',
-        f'#define VKPH_PRIV_W_BUCKET_SHIFT {64 - (wide_buckets.bit_length()-1)}u',
-        f'#define VKPH_PRIV_W_BASE_SHIFT {64 - (wide_buckets.bit_length()-1) - (wide_slots.bit_length()-1)}u',
+        f'#define VKPH_S_K0 {c_u64(sk0)}',
+        f'#define VKPH_W_K0 {c_u64(wk0)}',
+        f'#define VKPH_W_K1 {c_u64(wk1)}',
+        f'#define VKPH_S_BUCKET_SHIFT {64 - (short_buckets.bit_length()-1)}u',
+        f'#define VKPH_S_BASE_SHIFT {64 - (short_buckets.bit_length()-1) - (short_slots.bit_length()-1)}u',
+        f'#define VKPH_W_BUCKET_SHIFT {64 - (wide_buckets.bit_length()-1)}u',
+        f'#define VKPH_W_BASE_SHIFT {64 - (wide_buckets.bit_length()-1) - (wide_slots.bit_length()-1)}u',
         '',
     ]
     short_keys = [c_u64(lane_key(short[x])[0]) if x >= 0 else c_u64(0) for x in sx]
     wide_keys = [(c_u64(lane_key(wide[x])[0]), c_u64(lane_key(wide[x])[1]))
                  if x >= 0 else (c_u64(0), c_u64(0)) for x in wx]
     emit_hash_tables(lines, sp, short_keys, wp, wide_keys)
-    by_first = [0] * 26
+    by_first = [0] * 256
     for i, n in enumerate(three):
-        by_first[ord(n[0]) - ord('a')] = i + 1
-    emit_array(lines, 'uint8_t', 'vkph_priv_three_first', [str(x) for x in by_first], 13)
-    emit_array(lines, 'uint32_t', 'vkph_priv_three_packed',
-               [f'UINT32_C(0x{int.from_bytes(n.encode(), "little"):08x})' for n in three])
+        by_first[ord(n[0])] = i + 1
+    emit_array(lines, 'uint8_t', 'vkph_three_byte_ids', [str(x) for x in by_first], 16)
+    emit_array(lines, 'uint32_t', 'vkph_three_byte_keys',
+               ['UINT32_C(0)'] + [f'UINT32_C(0x{int.from_bytes(n.encode(), "little"):08x})' for n in three])
     # ServerCommandTable-order lookup: array indices are compile-time derived from commands.def
-    emit_array(lines, 'int32_t', 'vkph_priv_builtin_slots',
+    emit_array(lines, 'int32_t', 'vkph_builtin_slots',
                [str(index_map.get(n, -1)) for n in names], 12)
     return '\n'.join(lines) + '\n'
 

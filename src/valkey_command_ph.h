@@ -26,11 +26,8 @@
  *    // After a successful rename/delete in the authoritative namespace:
  *    vkph_invalidate(&ph, old_name, old_name_len);
  *
- * By default generated read-only tables are TU-local ('static const'), so
- * including this header in multiple TUs may duplicate the immutable tables in each TU.
- * Optional one-copy mode: define VKPH_SHARED_TABLES in ALL users of the header,
- * and define VKPH_IMPLEMENTATION in EXACTLY ONE of those translation units.
- * The implementation TU must include this header with those macros set.
+ * Generated read-only tables are TU-local ('static const'). Including this
+ * header in multiple TUs duplicates the immutable tables in each TU.
  *
  * Safety: names are (pointer, length), not NUL-terminated. For 8..15 bytes,
  * the two 8-byte reads overlap and both stay entirely within [key,key+len).
@@ -87,19 +84,6 @@ typedef struct vkph_table {
     vkph_runtime_wide_slot wide_slots[VKPH_WIDE_SLOTS];
 } vkph_table;
 
-#if defined(VKPH_SHARED_TABLES)
-#  if defined(VKPH_IMPLEMENTATION)
-#    define VKPH_PRIV_RO_DEF const
-#    define VKPH_PRIV_EMIT_TABLES 1
-#  else
-#    define VKPH_PRIV_RO_DEF extern const
-#    define VKPH_PRIV_EMIT_TABLES 0
-#  endif
-#else
-#  define VKPH_PRIV_RO_DEF static const
-#  define VKPH_PRIV_EMIT_TABLES 1
-#endif
-
 #define VKPH_PRIV_S_K0 UINT64_C(0xcc5315f18e605eb3)
 #define VKPH_PRIV_W_K0 UINT64_C(0x956a6fd785c05b15)
 #define VKPH_PRIV_W_K1 UINT64_C(0x9ac1fa0e746e05c1)
@@ -125,13 +109,7 @@ typedef struct vkph_priv_wide_tables {
     vkph_priv_wide_slot slots[128];
 } vkph_priv_wide_tables;
 
-#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)
-extern const vkph_priv_short_tables vkph_priv_s;
-extern const vkph_priv_wide_tables vkph_priv_w;
-#endif
-VKPH_PRIV_RO_DEF vkph_priv_short_tables vkph_priv_s
-#if VKPH_PRIV_EMIT_TABLES
-= {
+static const vkph_priv_short_tables vkph_priv_s = {
     {
         0, 0, 0, 0, 0, 3, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0,
         0, 6, 3, 0, 0, 0, 7, 0, 0, 0, 0, 2, 0, 2, 1, 1,
@@ -208,13 +186,9 @@ VKPH_PRIV_RO_DEF vkph_priv_short_tables vkph_priv_s
         UINT64_C(0x0500007865746567), UINT64_C(0x040000006c656478), UINT64_C(0x0500006e61637373), UINT64_C(0x0400000074726f73),
         UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000), UINT64_C(0x0500006d6972746c), UINT64_C(0x0000000000000000),
     },
-}
-#endif
-;
+};
 
-VKPH_PRIV_RO_DEF vkph_priv_wide_tables vkph_priv_w
-#if VKPH_PRIV_EMIT_TABLES
-= {
+static const vkph_priv_wide_tables vkph_priv_w = {
     {
         0, 0, 0, 0, 2, 4, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0,
         0, 3, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 2, 0, 0, 3,
@@ -351,40 +325,19 @@ VKPH_PRIV_RO_DEF vkph_priv_wide_tables vkph_priv_w
         { UINT64_C(0x0000000000000000), UINT64_C(0x0000000000000000) },
         { UINT64_C(0x63736275736e7570), UINT64_C(0x0c00000065626972) },
     },
-}
-#endif
-;
+};
 
-#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)
-extern const uint8_t vkph_priv_three_first[26];
-#endif
-VKPH_PRIV_RO_DEF uint8_t vkph_priv_three_first[26]
-#if VKPH_PRIV_EMIT_TABLES
-= {
+static const uint8_t vkph_priv_three_first[26] = {
     1, 0, 0, 2, 0, 0, 3, 0, 0, 0, 0, 4, 0,
     0, 0, 0, 0, 0, 5, 6, 0, 0, 0, 0, 0, 0,
-}
-#endif
-;
+};
 
-#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)
-extern const uint32_t vkph_priv_three_packed[6];
-#endif
-VKPH_PRIV_RO_DEF uint32_t vkph_priv_three_packed[6]
-#if VKPH_PRIV_EMIT_TABLES
-= {
+static const uint32_t vkph_priv_three_packed[6] = {
     UINT32_C(0x006c6361), UINT32_C(0x006c6564), UINT32_C(0x00746567), UINT32_C(0x0073636c),
     UINT32_C(0x00746573), UINT32_C(0x006c7474),
-}
-#endif
-;
+};
 
-#if defined(VKPH_SHARED_TABLES) && defined(VKPH_IMPLEMENTATION)
-extern const int32_t vkph_priv_builtin_slots[275];
-#endif
-VKPH_PRIV_RO_DEF int32_t vkph_priv_builtin_slots[275]
-#if VKPH_PRIV_EMIT_TABLES
-= {
+static const int32_t vkph_priv_builtin_slots[275] = {
     263, 277, 353, 168, 252, 197, 183, 166, 196, 345, 384, 342,
     238, 128, 150, 27, 68, 47, 6, 36, 95, 1, 213, 46,
     82, 329, 376, 83, 16, 58, 236, 97, 115, 269, 270, 244,
@@ -408,14 +361,10 @@ VKPH_PRIV_RO_DEF int32_t vkph_priv_builtin_slots[275]
     310, 264, 152, 247, 49, 253, 208, 180, 157, 2, 22, 254,
     346, 63, 179, 130, 288, 228, 3, 9, 142, 193, 114, 61,
     4, 237, 234, 378, 220, 216, 219, 192, 181, 221, 210,
-}
-#endif
-;
+};
 
 
 /* clang-format on */
-#undef VKPH_PRIV_RO_DEF
-#undef VKPH_PRIV_EMIT_TABLES
 
 /* Internal-only: a 64-bit SWAR (byte-parallel) ASCII A-Z -> a-z fold.
  * Bytes outside ASCII uppercase are preserved, including NUL/non-ASCII. */
@@ -433,6 +382,12 @@ vkph_priv_ascii_fold64(uint64_t x) {
 #define VKPH_PRIV_LITTLE_ENDIAN_LOADS 1
 #else
 #define VKPH_PRIV_LITTLE_ENDIAN_LOADS 0
+#endif
+
+#if defined(unlikely)
+#define VKPH_PRIV_UNLIKELY(x) unlikely(x)
+#else
+#define VKPH_PRIV_UNLIKELY(x) (x)
 #endif
 
 /* Precondition: 3 <= len <= 7. Safe even at page boundaries. */
@@ -555,31 +510,39 @@ static inline int vkph_invalidate(vkph_table *table, const void *key, size_t len
     return vkph_bind(table, key, len, NULL);
 }
 
+/* Preconditions: table and p are non-NULL. */
+static inline void *vkph_priv_find_three(const vkph_table *table, const unsigned char *p) {
+    int slot = vkph_priv_three_slot(p);
+    return slot < 0 ? NULL : table->three_values[(unsigned)slot];
+}
+
+/* Preconditions: table and p are non-NULL; 4 <= len <= 7. */
+static inline void *vkph_priv_find_short(const vkph_table *table, const unsigned char *p, size_t len) {
+    uint64_t x = vkph_priv_ascii_fold64(vkph_priv_load_short(p, len)) |
+                 ((uint64_t)len << 56);
+    uint64_t h = x * VKPH_PRIV_S_K0;
+    unsigned slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) + table->short_pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) & (VKPH_SHORT_SLOTS - 1u));
+    return table->short_slots[slot].key == x ? table->short_slots[slot].value : NULL;
+}
+
+/* Preconditions: table and p are non-NULL; 8 <= len <= 15. */
+static inline void *vkph_priv_find_wide(const vkph_table *table, const unsigned char *p, size_t len) {
+    uint64_t lo, hi, h;
+    unsigned slot;
+    vkph_priv_load_wide(p, len, &lo, &hi);
+    h = (lo * VKPH_PRIV_W_K0) ^ (hi * VKPH_PRIV_W_K1);
+    slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) + table->wide_pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) & (VKPH_WIDE_SLOTS - 1u));
+    return (table->wide_slots[slot].lo == lo && table->wide_slots[slot].hi == hi) ? table->wide_slots[slot].value : NULL;
+}
+
 /* NULL means unknown OR known but inactive: caller should fall back to its
  * authoritative mutable hash table. No dynamic aliases are stored here. */
 static inline void *vkph_find(const vkph_table *table, const void *key, size_t len) {
     const unsigned char *p = (const unsigned char *)key;
-    if (!table || !p) return NULL;
-    if (len == 3u) {
-        int slot = vkph_priv_three_slot(p);
-        return slot < 0 ? NULL : table->three_values[(unsigned)slot];
-    }
-    if (len >= 4u && len <= 7u) {
-        uint64_t x = vkph_priv_ascii_fold64(vkph_priv_load_short(p, len)) |
-                     ((uint64_t)len << 56);
-        uint64_t h = x * VKPH_PRIV_S_K0;
-        unsigned slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) + table->short_pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) & (VKPH_SHORT_SLOTS - 1u));
-        return table->short_slots[slot].key == x ? table->short_slots[slot].value : NULL;
-    }
-    if (len >= 8u && len <= 15u) {
-        uint64_t lo, hi, h;
-        unsigned slot;
-        vkph_priv_load_wide(p, len, &lo, &hi);
-        h = (lo * VKPH_PRIV_W_K0) ^ (hi * VKPH_PRIV_W_K1);
-        slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) + table->wide_pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) & (VKPH_WIDE_SLOTS - 1u));
-        return (table->wide_slots[slot].lo == lo && table->wide_slots[slot].hi == hi) ? table->wide_slots[slot].value : NULL;
-    }
-    return NULL;
+    if (VKPH_PRIV_UNLIKELY(!table || !p || len < 3u || len > 15u)) return NULL;
+    if (len == 3u) return vkph_priv_find_three(table, p);
+    if (len <= 7u) return vkph_priv_find_short(table, p, len);
+    return vkph_priv_find_wide(table, p, len);
 }
 
 
@@ -622,138 +585,21 @@ static inline int vkph_bind_builtin_checked(vkph_table *table,
  * Enable with -DVKPH_WITH_VALKEY=1 in server.c (or define before include).
  * Include server.h before this generated header. No .c implementation needed.
  *
- * VKPH_VALKEY_INPUT_MODE:
- *  -1: disable PH lookup (hashtable-only reference)
- *   0: portable bounded loads, objectGetVal()+sdslen() (control)
- *   1: objectGetVal()+sdslen(), SDS NUL/TYPE_8 fast loads
- *   2: direct keyless EMBSTR extraction + SDS NUL/TYPE_8 fast loads
- *
  * The mutable PH is not a replacement for server.commands; on NULL match,
  * ALWAYS use the authoritative hashtableFind().
  */
 #if defined(VKPH_WITH_VALKEY) && VKPH_WITH_VALKEY
-#ifndef VKPH_VALKEY_INPUT_MODE
-#define VKPH_VALKEY_INPUT_MODE 2
-#endif
-#if VKPH_VALKEY_INPUT_MODE < -1 || VKPH_VALKEY_INPUT_MODE > 2
-#error "VKPH_VALKEY_INPUT_MODE must be -1, 0, 1 or 2"
-#endif
 /* Intentionally use Valkey's real robj/SDS definitions. In server.c, include
  * server.h before valkey_command_ph.h. This keeps the generated header usable
  * standalone without depending on Valkey in all other translation units. */
 
-/* Precondition: p points to a valid SDS string with a readable p[len]==0.
- * If sds8 is true, the 3-byte SDS_TYPE_8 header is readable before p.
- * Returns NULL if no builtin matches or its mutable slot is invalidated.
- * Use little-endian optimizations only when proven safe. */
-static inline void *vkph_priv_find_sds_bytes(const vkph_table *table,
-                                             const unsigned char *p,
-                                             size_t len,
-                                             int sds8) {
-    if (!table || !p) return NULL;
-#if !VKPH_PRIV_LITTLE_ENDIAN_LOADS
-    (void)sds8;
-    return vkph_find(table, p, len);
-#else
-    if (len == 3u) {
-        uint32_t x;
-        unsigned first = (unsigned)(p[0] | 0x20u);
-        unsigned id;
-        if (first < (unsigned)'a' || first > (unsigned)'z') return NULL;
-        id = vkph_priv_three_first[first - (unsigned)'a'];
-        if (!id) return NULL;
-        /* Valid SDS guarantees p[3] == NUL. OR-fold is valid here because
-         * all six 3-byte builtin names consist exclusively of ASCII letters.
-         * Other ASCII/non-ASCII bytes cannot fold to these keys. */
-        memcpy(&x, p, sizeof x);
-        x |= UINT32_C(0x00202020);
-        return x == vkph_priv_three_packed[id - 1u]
-                   ? table->three_values[id - 1u]
-                   : NULL;
-    }
-    if (len >= 4u && len <= 7u) {
-        uint64_t x, h;
-        unsigned slot;
-        if (sds8) {
-            /* 8-byte window: (7-len) SDS header bytes + len name bytes
-             * + one terminating NUL. The header bytes shift out. */
-            uint64_t v;
-            memcpy(&v, p - (7u - len), sizeof v);
-            x = v >> (8u * (unsigned)(7u - len));
-        } else {
-            x = vkph_priv_load_short(p, len);
-        }
-        x = vkph_priv_ascii_fold64(x) | ((uint64_t)len << 56);
-        h = x * VKPH_PRIV_S_K0;
-        slot = (unsigned)(((h >> VKPH_PRIV_S_BASE_SHIFT) +
-                           table->short_pilots[h >> VKPH_PRIV_S_BUCKET_SHIFT]) &
-                          (VKPH_SHORT_SLOTS - 1u));
-        return table->short_slots[slot].key == x
-                   ? table->short_slots[slot].value
-                   : NULL;
-    }
-    if (len >= 8u && len <= 15u) {
-        uint64_t first, tail, lo, hi, h;
-        unsigned slot;
-        memcpy(&first, p, sizeof first);
-        /* Includes p[len]==NUL. When len==8 the shift yields zero without
-         * the conditional mask of the bounded-load implementation. */
-        memcpy(&tail, p + len - 7u, sizeof tail);
-        lo = vkph_priv_ascii_fold64(first);
-        hi = vkph_priv_ascii_fold64(tail >> (8u * (unsigned)(15u - len))) |
-             ((uint64_t)len << 56);
-        h = (lo * VKPH_PRIV_W_K0) ^ (hi * VKPH_PRIV_W_K1);
-        slot = (unsigned)(((h >> VKPH_PRIV_W_BASE_SHIFT) +
-                           table->wide_pilots[h >> VKPH_PRIV_W_BUCKET_SHIFT]) &
-                          (VKPH_WIDE_SLOTS - 1u));
-        return (table->wide_slots[slot].lo == lo &&
-                table->wide_slots[slot].hi == hi)
-                   ? table->wide_slots[slot].value
-                   : NULL;
-    }
-    return NULL;
-#endif
-}
-
-/* Generic SDS: no assumptions about SDS type or object encoding. */
-static inline void *vkph_find_sds(const vkph_table *table, const_sds name) {
-    size_t len;
-    if (!name) return NULL;
-    len = sdslen(name);
-    if (len < 3u || len > 15u) return NULL;
-    return vkph_priv_find_sds_bytes(table, (const unsigned char *)name, len,
-                                    sdsType(name) == SDS_TYPE_8);
-}
-
-/* Valkey request argv[0], including keyless EMBSTR with an optional expire
- * field. RAW and unusual object layouts retain the ordinary SDS accessors.
- * Valkey currently embeds SDS_TYPE_8 for EMBSTR strings. Keep the explicit
- * encoding check to guard against changes in future Valkey versions. */
+/* Valkey request argv[0]. Keep object and SDS layout handling in their public
+ * accessors instead of depending on a particular internal representation. */
 static inline void *vkph_find_robj(const vkph_table *table, const robj *arg0) {
+    sds name;
     if (!table || !arg0) return NULL;
-#if VKPH_VALKEY_INPUT_MODE == -1
-    (void)table;
-    (void)arg0;
-    return NULL;
-#elif VKPH_VALKEY_INPUT_MODE == 0
-    {
-        sds s = (sds)objectGetVal(arg0);
-        return vkph_find(table, s, sdslen(s));
-    }
-#elif VKPH_VALKEY_INPUT_MODE == 1
-    return vkph_find_sds(table, (const_sds)objectGetVal(arg0));
-#else
-    if (arg0->hasembval && !arg0->hasembkey &&
-        arg0->encoding == OBJ_ENCODING_EMBSTR) {
-        const unsigned char *header =
-            (const unsigned char *)arg0 + offsetof(struct serverObject, val_ptr) +
-            (size_t)arg0->hasexpire * sizeof(long long);
-        size_t len = header[0]; /* SDS_TYPE_8 len byte, always at header[0] */
-        const unsigned char *p = header + sizeof(struct sdshdr8);
-        return vkph_priv_find_sds_bytes(table, p, len, 1);
-    }
-    return vkph_find_sds(table, (const_sds)objectGetVal(arg0));
-#endif
+    name = (sds)objectGetVal(arg0);
+    return vkph_find(table, name, sdslen(name));
 }
 #endif /* VKPH_WITH_VALKEY */
 
@@ -765,6 +611,7 @@ static inline void *vkph_find_robj(const vkph_table *table, const robj *arg0) {
 #undef VKPH_PRIV_W_K0
 #undef VKPH_PRIV_W_K1
 #undef VKPH_PRIV_LITTLE_ENDIAN_LOADS
+#undef VKPH_PRIV_UNLIKELY
 
 #if defined(__cplusplus)
 } /* extern "C" */
