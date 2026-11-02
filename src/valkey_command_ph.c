@@ -4,8 +4,6 @@
  */
 #include "valkey_command_ph.h"
 
-#define VKPH_MAX_FAMILY_SLOTS VKPH_SHORT_SLOTS
-#define VKPH_MAX_BUCKETS VKPH_SHORT_BUCKETS
 #define VKPH_MAX_SEED_ATTEMPTS 20000u
 
 typedef struct vkph_build_key {
@@ -23,35 +21,35 @@ static uint64_t vkph_next_seed(uint64_t *state) {
     return z ^ (z >> 31);
 }
 
-static uint64_t vkph_key_hash(const vkph_build_key *key, uint64_t k0, uint64_t k1) {
-    return (key->lo * k0) ^ (key->hi * k1);
+static uint64_t vkph_key_hash(const vkph_build_key *key, uint64_t k0) {
+    return (key->lo ^ key->hi) * k0;
 }
 
-static int vkph_place(const vkph_build_key *keys, unsigned key_count, unsigned slot_count, unsigned bucket_count, unsigned bucket_shift, unsigned base_shift, uint64_t k0, uint64_t k1, uint8_t *pilots, int16_t *owners) {
-    uint64_t hashes[VKPH_MAX_FAMILY_SLOTS];
-    int16_t bucket_heads[VKPH_MAX_BUCKETS];
-    int16_t next[VKPH_MAX_FAMILY_SLOTS];
-    uint16_t bucket_counts[VKPH_MAX_BUCKETS];
-    uint16_t bucket_order[VKPH_MAX_BUCKETS];
-    uint16_t positions[VKPH_MAX_FAMILY_SLOTS];
-    uint16_t position_keys[VKPH_MAX_FAMILY_SLOTS];
+static int vkph_place(const vkph_build_key *keys, unsigned key_count, uint64_t k0, uint8_t *pilots, int16_t *owners) {
+    uint64_t hashes[VKPH_SLOTS];
+    int16_t bucket_heads[VKPH_BUCKETS];
+    int16_t next[VKPH_SLOTS];
+    uint16_t bucket_counts[VKPH_BUCKETS];
+    uint16_t bucket_order[VKPH_BUCKETS];
+    uint16_t positions[VKPH_SLOTS];
+    uint16_t position_keys[VKPH_SLOTS];
     unsigned i, b;
 
-    memset(bucket_heads, 0xff, bucket_count * sizeof(bucket_heads[0]));
-    memset(bucket_counts, 0, bucket_count * sizeof(bucket_counts[0]));
-    memset(owners, 0xff, slot_count * sizeof(owners[0]));
-    memset(pilots, 0, bucket_count * sizeof(pilots[0]));
+    memset(bucket_heads, 0xff, sizeof(bucket_heads));
+    memset(bucket_counts, 0, sizeof(bucket_counts));
+    memset(owners, 0xff, sizeof(*owners) * VKPH_SLOTS);
+    memset(pilots, 0, sizeof(*pilots) * VKPH_BUCKETS);
 
     for (i = 0; i < key_count; ++i) {
-        hashes[i] = vkph_key_hash(&keys[i], k0, k1);
-        b = (unsigned)(hashes[i] >> bucket_shift);
+        hashes[i] = vkph_key_hash(&keys[i], k0);
+        b = (unsigned)(hashes[i] >> VKPH_BUCKET_SHIFT);
         next[i] = bucket_heads[b];
         bucket_heads[b] = (int16_t)i;
         ++bucket_counts[b];
     }
 
-    for (b = 0; b < bucket_count; ++b) bucket_order[b] = (uint16_t)b;
-    for (i = 1; i < bucket_count; ++i) {
+    for (b = 0; b < VKPH_BUCKETS; ++b) bucket_order[b] = (uint16_t)b;
+    for (i = 1; i < VKPH_BUCKETS; ++i) {
         uint16_t current = bucket_order[i];
         unsigned j = i;
         while (j > 0) {
@@ -65,16 +63,17 @@ static int vkph_place(const vkph_build_key *keys, unsigned key_count, unsigned s
         bucket_order[j] = current;
     }
 
-    for (i = 0; i < bucket_count; ++i) {
+    for (i = 0; i < VKPH_BUCKETS; ++i) {
         unsigned pilot;
         b = bucket_order[i];
         if (bucket_counts[b] == 0) break;
-        for (pilot = 0; pilot < slot_count && pilot < 256u; ++pilot) {
+        for (pilot = 0; pilot < 256u; ++pilot) {
             int16_t key_index;
             unsigned placed = 0;
             int valid = 1;
             for (key_index = bucket_heads[b]; key_index >= 0; key_index = next[key_index]) {
-                unsigned pos = (unsigned)(((hashes[key_index] >> base_shift) + pilot) & (slot_count - 1u));
+                unsigned pos = (unsigned)(((hashes[key_index] >> VKPH_BASE_SHIFT) + pilot) &
+                                          (VKPH_SLOTS - 1u));
                 unsigned j;
                 if (owners[pos] >= 0) {
                     valid = 0;
@@ -99,22 +98,18 @@ static int vkph_place(const vkph_build_key *keys, unsigned key_count, unsigned s
             }
             break;
         }
-        if (pilot == slot_count || pilot == 256u) return 0;
+        if (pilot == 256u) return 0;
     }
     return 1;
 }
 
-static int vkph_build_family(const vkph_build_key *keys, unsigned key_count, unsigned slot_count, unsigned bucket_count, unsigned bucket_shift, unsigned base_shift, int wide, uint8_t *pilots, int16_t *owners, uint64_t *k0, uint64_t *k1) {
-    uint64_t state = UINT64_C(0x5155cb02) ^ key_count ^ slot_count ^ ((uint64_t)bucket_count << 11);
+static int vkph_build_hash(const vkph_build_key *keys, unsigned key_count, uint8_t *pilots, int16_t *owners, uint64_t *k0) {
+    uint64_t state = UINT64_C(0x5155cb02) ^ key_count ^ VKPH_SLOTS ^ ((uint64_t)VKPH_BUCKETS << 11);
     unsigned attempt;
     for (attempt = 0; attempt < VKPH_MAX_SEED_ATTEMPTS; ++attempt) {
-        uint64_t candidate_k0 = vkph_next_seed(&state) | 1u;
-        uint64_t candidate_k1 = wide ? (vkph_next_seed(&state) | 1u) : 0;
-        if (vkph_place(keys, key_count, slot_count, bucket_count,
-                       bucket_shift, base_shift, candidate_k0, candidate_k1,
-                       pilots, owners)) {
-            *k0 = candidate_k0;
-            *k1 = candidate_k1;
+        uint64_t candidate = vkph_next_seed(&state) | 1u;
+        if (vkph_place(keys, key_count, candidate, pilots, owners)) {
+            *k0 = candidate;
             return 1;
         }
     }
@@ -122,14 +117,9 @@ static int vkph_build_family(const vkph_build_key *keys, unsigned key_count, uns
 }
 
 int vkph_build(vkph_table *table, const vkph_entry *entries, size_t count) {
-    vkph_build_key short_keys[VKPH_SHORT_SLOTS];
-    vkph_build_key wide_keys[VKPH_WIDE_SLOTS];
-    int16_t short_owners[VKPH_SHORT_SLOTS];
-    int16_t wide_owners[VKPH_WIDE_SLOTS];
-    unsigned three_byte_count = 0;
-    unsigned short_count = 0;
-    unsigned wide_count = 0;
-    uint64_t unused_k1;
+    vkph_build_key keys[VKPH_SLOTS];
+    int16_t owners[VKPH_SLOTS];
+    unsigned key_count = 0;
     size_t i;
 
     if (!table || (!entries && count != 0)) return 0;
@@ -139,51 +129,21 @@ int vkph_build(vkph_table *table, const vkph_entry *entries, size_t count) {
         size_t len;
         if (!p) goto fail;
         len = sdslen(entries[i].name);
-        if (len == 3u) {
-            unsigned first = p[0] | 0x20u;
-            unsigned id;
-            if (table->three_byte_ids[first] != 0 || three_byte_count == VKPH_THREE_BYTE_CAPACITY) goto fail;
-            id = ++three_byte_count;
-            table->three_byte_ids[first] = (uint8_t)id;
-            table->three_byte_keys[id] = vkph_load_three_byte(p) | UINT32_C(0x00202020);
-            table->three_byte_values[id - 1u] = entries[i].value;
-        } else if (len >= 4u && len <= 7u) {
-            if (short_count == VKPH_SHORT_SLOTS) goto fail;
-            short_keys[short_count].lo = vkph_ascii_fold64(vkph_load_short(p, len)) | ((uint64_t)len << 56);
-            short_keys[short_count].hi = 0;
-            short_keys[short_count].value = entries[i].value;
-            ++short_count;
-        } else if (len >= 8u && len <= 15u) {
-            if (wide_count == VKPH_WIDE_SLOTS) goto fail;
-            vkph_load_wide(p, len, &wide_keys[wide_count].lo, &wide_keys[wide_count].hi);
-            wide_keys[wide_count].value = entries[i].value;
-            ++wide_count;
-        }
+        if (len < 3u || len > VKPH_MAX_INPUT_LEN) continue;
+        if (key_count == VKPH_SLOTS) goto fail;
+        vkph_load_key(p, len, &keys[key_count].lo, &keys[key_count].hi);
+        keys[key_count].value = entries[i].value;
+        ++key_count;
     }
 
-    if (!vkph_build_family(short_keys, short_count, VKPH_SHORT_SLOTS,
-                           VKPH_SHORT_BUCKETS, VKPH_SHORT_BUCKET_SHIFT,
-                           VKPH_SHORT_BASE_SHIFT, 0, table->short_pilots,
-                           short_owners, &table->short_k0, &unused_k1) ||
-        !vkph_build_family(wide_keys, wide_count, VKPH_WIDE_SLOTS,
-                           VKPH_WIDE_BUCKETS, VKPH_WIDE_BUCKET_SHIFT,
-                           VKPH_WIDE_BASE_SHIFT, 1, table->wide_pilots,
-                           wide_owners, &table->wide_k0, &table->wide_k1)) {
-        goto fail;
-    }
+    if (!vkph_build_hash(keys, key_count, table->pilots, owners, &table->k0)) goto fail;
 
-    for (i = 0; i < VKPH_SHORT_SLOTS; ++i) {
-        int owner = short_owners[i];
+    for (i = 0; i < VKPH_SLOTS; ++i) {
+        int owner = owners[i];
         if (owner < 0) continue;
-        table->short_slots[i].key = short_keys[owner].lo;
-        table->short_slots[i].value = short_keys[owner].value;
-    }
-    for (i = 0; i < VKPH_WIDE_SLOTS; ++i) {
-        int owner = wide_owners[i];
-        if (owner < 0) continue;
-        table->wide_slots[i].lo = wide_keys[owner].lo;
-        table->wide_slots[i].hi = wide_keys[owner].hi;
-        table->wide_slots[i].value = wide_keys[owner].value;
+        table->slots[i].lo = keys[owner].lo;
+        table->slots[i].hi = keys[owner].hi;
+        table->slots[i].value = keys[owner].value;
     }
     return 1;
 

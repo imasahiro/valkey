@@ -3634,7 +3634,7 @@ void populateCommandTable(void) {
     serverAssert(vkph_build(&builtinCommandLookup, ph_entries, command_count));
     for (j = 0; (size_t)j < command_count; ++j) {
         size_t len = sdslen(ph_entries[j].name);
-        if (len >= 3 && len <= 15)
+        if (len >= 3 && len <= VKPH_MAX_INPUT_LEN)
             serverAssert(vkph_find(&builtinCommandLookup, ph_entries[j].name) == ph_entries[j].value);
     }
     zfree(ph_entries);
