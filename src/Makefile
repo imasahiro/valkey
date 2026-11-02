@@ -123,6 +123,7 @@ endif
 
 # Override default settings if possible
 -include .make-settings
+PREV_ENGINE_SERVER_OBJ := $(ENGINE_SERVER_OBJ)
 
 # For added compatibility REDIS_CFLAGS and REDIS_LDFLAGS are also supported.
 ifdef REDIS_CFLAGS
@@ -602,6 +603,7 @@ ENGINE_SERVER_OBJ = \
     sds.o \
     sentinel.o \
     server.o \
+    valkey_command_ph.o \
     setcpuaffinity.o \
     setproctitle.o \
     sha1.o \
@@ -768,6 +770,10 @@ ifneq ($(strip $(PREV_FINAL_LDFLAGS)), $(strip $(FINAL_LDFLAGS)))
 .make-prerequisites: persist-settings
 endif
 
+ifneq ($(strip $(PREV_ENGINE_SERVER_OBJ)), $(strip $(ENGINE_SERVER_OBJ)))
+.make-prerequisites: persist-settings
+endif
+
 # valkey-server
 $(SERVER_NAME): $(ENGINE_SERVER_OBJ) $(LUA_MODULE)
 	$(SERVER_LD) -o $@ $(ENGINE_SERVER_OBJ) ../deps/libvalkey/lib/libvalkey.a ../deps/hdr_histogram/libhdrhistogram.a ../deps/fpconv/libfpconv.a ../deps/lz4/liblz4.a $(FINAL_LIBS) $(LUA_LDFLAGS)
@@ -827,10 +833,6 @@ ifneq (,$(PYTHON))
 $(COMMANDS_DEF_FILENAME).def: commands/*.json ../utils/generate-command-code.py
 	$(QUIET_GEN)$(PYTHON) ../utils/generate-command-code.py $(GEN_COMMANDS_FLAGS)
 
-valkey_command_ph.h: $(COMMANDS_DEF_FILENAME).def ../utils/generate_valkey_command_ph.py valkey_command_ph.template.h
-	$(QUIET_GEN)$(PYTHON) ../utils/generate_valkey_command_ph.py --input $(COMMANDS_DEF_FILENAME).def --template valkey_command_ph.template.h --output $@
-	@touch $@
-
 fmtargs.h: ../utils/generate-fmtargs.py
 	$(QUITE_GEN)sed '/Everything below this line/,$$d' $@ > $@.tmp
 	$(QUITE_GEN)$(PYTHON) ../utils/generate-fmtargs.py >> $@.tmp
@@ -838,7 +840,6 @@ fmtargs.h: ../utils/generate-fmtargs.py
 endif
 
 commands.c: $(COMMANDS_DEF_FILENAME).def
-server.o: valkey_command_ph.h
 
 clean:
 	rm -rf $(SERVER_NAME) $(ENGINE_SENTINEL_NAME) $(ENGINE_CLI_NAME) $(ENGINE_BENCHMARK_NAME) $(ENGINE_CHECK_RDB_NAME) $(ENGINE_CHECK_AOF_NAME) $(ENGINE_UNIT_GTESTS) $(ENGINE_LIB_NAME) trace/*.o trace/*.d *.o *.gcda *.gcno *.gcov valkey.info lcov-html Makefile.dep *.so
@@ -860,7 +861,7 @@ distclean: clean
 test: $(ALL_BUILD_PREREQUISITES)
 	@(cd ..; VALKEY_PROG_SUFFIX="$(PROG_SUFFIX)" ./runtest $(TEST_OPTIONS))
 
-test-unit:
+test-unit: .make-prerequisites
 	@(cd unit && $(MAKE) test-unit)
 
 # valkey-unit-gtests

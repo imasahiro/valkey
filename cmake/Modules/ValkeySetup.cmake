@@ -354,20 +354,6 @@ if (PYTHON_EXE)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/src")
     add_custom_target(generate_commands_def DEPENDS ${CMAKE_BINARY_DIR}/commands_def_generated)
 
-    # Rule for generating the built-in command perfect hash.
-    message(STATUS "Adding target generate_command_ph")
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/command_ph_generated
-        DEPENDS ${CMAKE_SOURCE_DIR}/utils/generate_valkey_command_ph.py
-                ${CMAKE_SOURCE_DIR}/src/valkey_command_ph.template.h
-        COMMAND ${PYTHON_EXE} ${CMAKE_SOURCE_DIR}/utils/generate_valkey_command_ph.py
-                --input ${CMAKE_SOURCE_DIR}/src/commands.def
-                --template ${CMAKE_SOURCE_DIR}/src/valkey_command_ph.template.h
-                --output ${CMAKE_SOURCE_DIR}/src/valkey_command_ph.h
-        COMMAND touch ${CMAKE_BINARY_DIR}/command_ph_generated)
-    add_custom_target(generate_command_ph DEPENDS ${CMAKE_BINARY_DIR}/command_ph_generated)
-    add_dependencies(generate_command_ph generate_commands_def)
-
     # Rule for generating fmtargs.h
     message(STATUS "Adding target generate_fmtargs_h")
     add_custom_command(
@@ -382,7 +368,6 @@ if (PYTHON_EXE)
 else ()
     # Fake targets
     add_custom_target(generate_commands_def)
-    add_custom_target(generate_command_ph)
     add_custom_target(generate_fmtargs_h)
 endif ()
 

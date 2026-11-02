@@ -32,7 +32,6 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "server.h"
-#define VKPH_WITH_VALKEY 1
 #include "valkey_command_ph.h"
 #include "hotkeys.h"
 #include "ordered_index.h"
@@ -3600,7 +3599,7 @@ extern struct serverCommand serverCommandTable[];
 static _Alignas(128) vkph_table builtinCommandLookup;
 
 void invalidateBuiltinCommandLookup(sds name) {
-    (void)vkph_invalidate(&builtinCommandLookup, name, sdslen(name));
+    (void)vkph_invalidate(&builtinCommandLookup, name);
 }
 
 /* Populates the Command Table dict from the static table in commands.c
@@ -3608,8 +3607,11 @@ void invalidateBuiltinCommandLookup(sds name) {
 void populateCommandTable(void) {
     int j;
     struct serverCommand *c;
+    size_t command_count = 0;
+    vkph_entry *ph_entries;
 
-    vkph_init(&builtinCommandLookup);
+    while (serverCommandTable[command_count].declared_name != NULL) ++command_count;
+    ph_entries = zcalloc(command_count * sizeof(*ph_entries));
     for (j = 0;; j++) {
         c = serverCommandTable + j;
         if (c->declared_name == NULL) break;
@@ -3618,6 +3620,7 @@ void populateCommandTable(void) {
 
         c->fullname = sdsnew(c->declared_name);
         c->current_name = c->fullname;
+        ph_entries[j].name = c->fullname;
         if (populateCommandStructure(c) == C_ERR) continue;
 
         retval1 = hashtableAdd(server.commands, c);
@@ -3625,13 +3628,16 @@ void populateCommandTable(void) {
          * by rename-command statements in valkey.conf. */
         retval2 = hashtableAdd(server.orig_commands, c);
         serverAssert(retval1 && retval2);
-
-        serverAssert((unsigned)j < VKPH_BUILTIN_COUNT);
-        int ph_bound = vkph_bind_builtin_checked(&builtinCommandLookup, (size_t)j, c->declared_name,
-                                                 strlen(c->declared_name), c);
-        serverAssert(ph_bound);
+        ph_entries[j].value = c;
     }
-    serverAssert((unsigned)j == VKPH_BUILTIN_COUNT);
+    serverAssert((size_t)j == command_count);
+    serverAssert(vkph_build(&builtinCommandLookup, ph_entries, command_count));
+    for (j = 0; (size_t)j < command_count; ++j) {
+        size_t len = sdslen(ph_entries[j].name);
+        if (len >= 3 && len <= 15)
+            serverAssert(vkph_find(&builtinCommandLookup, ph_entries[j].name) == ph_entries[j].value);
+    }
+    zfree(ph_entries);
 }
 
 void resetCommandTableStats(hashtable *commands) {
@@ -3722,7 +3728,7 @@ struct serverCommand *lookupSubcommand(struct serverCommand *container, sds sub_
 struct serverCommand *lookupCommandLogic(hashtable *commands, robj **argv, int argc, int strict) {
     void *entry = NULL;
     if (commands == server.commands) {
-        entry = vkph_find_robj(&builtinCommandLookup, argv[0]);
+        entry = vkph_find(&builtinCommandLookup, objectGetVal(argv[0]));
     }
     bool found_command = entry != NULL;
     if (!found_command) {
