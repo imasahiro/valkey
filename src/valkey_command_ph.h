@@ -22,9 +22,9 @@ extern "C" {
 
 #define VKPH_MAX_INPUT_LEN 15u
 #define VKPH_SLOTS 512u
-#define VKPH_BUCKETS 256u
-#define VKPH_BUCKET_SHIFT 56u
-#define VKPH_BASE_SHIFT 47u
+#define VKPH_BUCKETS 128u
+#define VKPH_BUCKET_SHIFT 57u
+#define VKPH_BASE_SHIFT 48u
 
 typedef struct vkph_runtime_slot {
     uint64_t lo;
@@ -92,49 +92,68 @@ static inline uint64_t vkph_load_up_to_seven(const unsigned char *p, size_t len)
 
 /* Precondition: p is an SDS and 3 <= len <= VKPH_MAX_INPUT_LEN. */
 static inline void vkph_load_key(const unsigned char *p, size_t len, uint64_t *lo, uint64_t *hi) {
-    uint64_t first, rest = 0;
+    uint64_t first;
     if (len <= 7u) {
         first = vkph_load_up_to_seven(p, len);
+        *lo = vkph_ascii_fold64(first);
+        *hi = (uint64_t)len << 56;
+        return;
     } else {
 #if VKPH_LITTLE_ENDIAN_LOADS
         memcpy(&first, p, sizeof(first));
-        if (len > 8u) {
-            uint64_t tail;
-            memcpy(&tail, p + len - sizeof(tail), sizeof(tail));
-            rest = tail >> (8u * (unsigned)(16u - len));
-        }
 #else
         size_t i;
         first = 0;
         for (i = 0; i != 8u; ++i) first |= (uint64_t)p[i] << (8u * (unsigned)i);
-        for (; i != len; ++i) rest |= (uint64_t)p[i] << (8u * (unsigned)(i - 8u));
 #endif
     }
     *lo = vkph_ascii_fold64(first);
-    *hi = vkph_ascii_fold64(rest) | ((uint64_t)len << 56);
+    *hi = (uint64_t)len << 56;
+    if (len > 8u) {
+        uint64_t rest;
+#if VKPH_LITTLE_ENDIAN_LOADS
+        uint64_t tail;
+        memcpy(&tail, p + len - sizeof(tail), sizeof(tail));
+        rest = tail >> (8u * (unsigned)(16u - len));
+#else
+        size_t i;
+        rest = 0;
+        for (i = 8u; i != len; ++i) rest |= (uint64_t)p[i] << (8u * (unsigned)(i - 8u));
+#endif
+        *hi |= vkph_ascii_fold64(rest);
+    }
 }
 
-/* Returns -1 for a non-member, or its runtime slot otherwise. */
-static inline int vkph_slot(const vkph_table *table, const_sds key) {
+/* Returns NULL for a non-member, or its runtime slot otherwise. */
+static inline const vkph_runtime_slot *vkph_lookup_slot(const vkph_table *table, const_sds key) {
     const unsigned char *p = (const unsigned char *)key;
     size_t len;
     uint64_t lo, hi, h;
     unsigned slot;
-    if (VKPH_UNLIKELY(!table || !p)) return -1;
+    const vkph_runtime_slot *entry;
+    if (VKPH_UNLIKELY(!table || !p)) return NULL;
     len = sdslen(key);
-    if (VKPH_UNLIKELY(len < 3u || len > VKPH_MAX_INPUT_LEN)) return -1;
+    if (VKPH_UNLIKELY(len < 3u || len > VKPH_MAX_INPUT_LEN)) return NULL;
     vkph_load_key(p, len, &lo, &hi);
     h = (lo ^ hi) * table->k0;
     slot = (unsigned)(((h >> VKPH_BASE_SHIFT) + table->pilots[h >> VKPH_BUCKET_SHIFT]) &
                       (VKPH_SLOTS - 1u));
-    return table->slots[slot].lo == lo && table->slots[slot].hi == hi ? (int)slot : -1;
+    entry = &table->slots[slot];
+#if defined(__SIZEOF_INT128__) && VKPH_LITTLE_ENDIAN_LOADS
+    __uint128_t stored;
+    __uint128_t expected = ((__uint128_t)hi << 64) | lo;
+    memcpy(&stored, entry, sizeof(stored));
+    return stored == expected ? entry : NULL;
+#else
+    return entry->lo == lo && entry->hi == hi ? entry : NULL;
+#endif
 }
 
 /* Bind/replace a value only for a builtin name. Pass NULL to invalidate it. */
 static inline int vkph_bind(vkph_table *table, const_sds key, void *value) {
-    int slot = vkph_slot(table, key);
-    if (slot < 0) return 0;
-    table->slots[(unsigned)slot].value = value;
+    vkph_runtime_slot *entry = (vkph_runtime_slot *)vkph_lookup_slot(table, key);
+    if (!entry) return 0;
+    entry->value = value;
     return 1;
 }
 
@@ -145,8 +164,8 @@ static inline int vkph_invalidate(vkph_table *table, const_sds key) {
 /* NULL means unknown OR known but inactive: caller must use the authoritative
  * mutable hash table as fallback. */
 static inline void *vkph_find(const vkph_table *table, const_sds key) {
-    int slot = vkph_slot(table, key);
-    return slot < 0 ? NULL : table->slots[(unsigned)slot].value;
+    const vkph_runtime_slot *entry = vkph_lookup_slot(table, key);
+    return entry ? entry->value : NULL;
 }
 
 #undef VKPH_LITTLE_ENDIAN_LOADS

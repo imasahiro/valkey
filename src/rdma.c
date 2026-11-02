@@ -12,12 +12,12 @@
  * All rights reserved.
  * SPDX-License-Identifier: BSD-3-Clause
  */
+
 #define VALKEYMODULE_CORE_MODULE
 #include "server.h" // Include server.h to use serverLog.
 #include "serverassert.h"
 #include "connection.h"
-#define __linux__ 1
-#define USE_RDMA 1
+
 #if defined __linux__ && defined USE_RDMA /* currently RDMA is only supported on Linux */
 #if (USE_RDMA == 1 /* BUILD_YES */) || \
     ((USE_RDMA == 2 /* BUILD_MODULE */) && defined(BUILD_RDMA_MODULE) && (BUILD_RDMA_MODULE == 2))
