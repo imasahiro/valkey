@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "config.h"
 #include "sds.h"
 
 #if CHAR_BIT != 8
@@ -59,23 +60,10 @@ static inline uint64_t vkph_ascii_fold64(uint64_t x) {
                 2);
 }
 
-/* Byte-order-independent canonical LE lane representation. */
-#if !defined(VKPH_PORTABLE_BYTE_LOADS) && ((defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)) || defined(_WIN32) || defined(__LITTLE_ENDIAN__))
-#define VKPH_LITTLE_ENDIAN_LOADS 1
-#else
-#define VKPH_LITTLE_ENDIAN_LOADS 0
-#endif
-
-#if defined(unlikely)
-#define VKPH_UNLIKELY(x) unlikely(x)
-#else
-#define VKPH_UNLIKELY(x) (x)
-#endif
-
 /* Precondition: p is an SDS and 3 <= len <= 7. At len == 3, p[3] is the
  * terminating NUL, so the first four-byte load is still in bounds. */
 static inline uint64_t vkph_load_up_to_seven(const unsigned char *p, size_t len) {
-#if VKPH_LITTLE_ENDIAN_LOADS
+#if BYTE_ORDER == LITTLE_ENDIAN
     uint32_t first;
     memcpy(&first, p, sizeof(first));
     if (len == 3u) return first;
@@ -99,7 +87,7 @@ static inline void vkph_load_key(const unsigned char *p, size_t len, uint64_t *l
         *hi = (uint64_t)len << 56;
         return;
     }
-#if VKPH_LITTLE_ENDIAN_LOADS
+#if BYTE_ORDER == LITTLE_ENDIAN
     memcpy(&first, p, sizeof(first));
 #else
     size_t i;
@@ -110,7 +98,7 @@ static inline void vkph_load_key(const unsigned char *p, size_t len, uint64_t *l
     *hi = (uint64_t)len << 56;
     if (len > 8u) {
         uint64_t rest;
-#if VKPH_LITTLE_ENDIAN_LOADS
+#if BYTE_ORDER == LITTLE_ENDIAN
         uint64_t tail;
         memcpy(&tail, p + len - sizeof(tail), sizeof(tail));
         rest = tail >> (8u * (unsigned)(16u - len));
@@ -130,15 +118,15 @@ static inline const vkph_runtime_slot *vkph_lookup_slot(const vkph_table *table,
     uint64_t lo, hi, h;
     unsigned slot;
     const vkph_runtime_slot *entry;
-    if (VKPH_UNLIKELY(!table || !p)) return NULL;
+    if (unlikely(!table || !p)) return NULL;
     len = sdslen(key);
-    if (VKPH_UNLIKELY(len < 3u || len > VKPH_MAX_INPUT_LEN)) return NULL;
+    if (unlikely(len < 3u || len > VKPH_MAX_INPUT_LEN)) return NULL;
     vkph_load_key(p, len, &lo, &hi);
     h = (lo ^ hi) * table->k0;
     slot = (unsigned)(((h >> VKPH_BASE_SHIFT) + table->pilots[h >> VKPH_BUCKET_SHIFT]) &
                       (VKPH_SLOTS - 1u));
     entry = &table->slots[slot];
-#if defined(__SIZEOF_INT128__) && VKPH_LITTLE_ENDIAN_LOADS
+#if defined(__SIZEOF_INT128__) && BYTE_ORDER == LITTLE_ENDIAN
     __uint128_t stored;
     __uint128_t expected = ((__uint128_t)hi << 64) | lo;
     memcpy(&stored, entry, sizeof(stored));
@@ -166,9 +154,6 @@ static inline void *vkph_find(const vkph_table *table, const_sds key) {
     const vkph_runtime_slot *entry = vkph_lookup_slot(table, key);
     return entry ? entry->value : NULL;
 }
-
-#undef VKPH_LITTLE_ENDIAN_LOADS
-#undef VKPH_UNLIKELY
 
 #if defined(__cplusplus)
 } /* extern "C" */
